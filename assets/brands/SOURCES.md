@@ -17,3 +17,5 @@ JakCard and BTN SVGs: IDN Finlogos, same license as other card SVGs. BTN Blink i
 
 - CTP Tollways: https://www.ctptollways.co.id/logo-ctp.png
 - Travoy: https://travoy-admin.jasamarga.co.id/images/travoykecil.png
+
+- MOZY by HK: official Google Play listing https://play.google.com/store/apps/details?id=com.hutamakarya.hksaeful.hktollapps — icon https://play-lh.googleusercontent.com/Opv86lssrOFy1h3ZWYXMoAdO_gv8iDqnunkm8vIG2TW6aiwQ3RvLKgiur3fIB5tlw0d5jsWXPuDBritSSn7j0g=s0-br30 (retrieved 2026-12-03; unchanged).
