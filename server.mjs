@@ -6,8 +6,10 @@ import trip from './api/trip.js';
 import tariffs from './api/tariffs.js';
 import jlbPdf from './api/jlb-pdf.js';
 const root=resolve('dist');
+const mozy=process.env.MOZY_LOCAL_WORKER?await (await import('./dev/mozy-local.mjs')).createMozyLocal(process.env.MOZY_LOCAL_WORKER):null;
 http.createServer(async(req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;
+ if(pathname.startsWith('/api/mozy-local/')){if(mozy)return mozy(req,res);res.writeHead(404);return res.end();}
  if(pathname==='/api/tariffs')return tariffs(req,res);
  if(pathname==='/api/search'||pathname==='/api/jlb-pdf'||pathname==='/api/trip'){
   let body='';for await(const chunk of req){body+=chunk;if(body.length>4096){res.writeHead(413);res.end();return;}}
