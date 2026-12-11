@@ -1,3 +1,4 @@
+import {createMozyQueue} from './lib/mozy-queue.mjs';
 import {receiptDayMatches} from './lib/trip-calendar.mjs';
 import {setupTripPlanner} from './lib/trip-planner.mjs';
 import {fetchedTime,tariffPage} from './lib/tariff-display.mjs';
@@ -60,15 +61,17 @@ $('favorite-form').onsubmit=event=>{event.preventDefault();try{favoriteCards=sav
 $('clear-favorites').onclick=()=>{try{clearFavorites(localStorage);favoriteCards=[];renderFavorites();$('favorite-message').textContent='Semua kartu favorit dihapus.';}catch{$('favorite-message').textContent='Penyimpanan tidak dapat diakses. Hapus data situs lewat pengaturan browser.';}};
 window.addEventListener('storage',event=>{if(event.key===null||event.key==='jejaktol.favorite-cards.v1')loadFavorites();});
 loadFavorites();
-// Local owned-card trial only; the public operator catalog stays unchanged.
-if(location.hostname==='127.0.0.1'){
- try{const response=await fetch('/api/mozy-local/status');if(response.ok&&(await response.json()).enabled){
-  operators.mozy={name:'MOZY by HK',url:'https://hutamakarya.com',company:'Hutama Karya',road:''};
-  resultColumns.mozy=[['dateTime','Waktu transaksi'],['exit','Gerbang'],['fare','Tarif'],['receiptNo','No. Resi']];
-  const label=document.createElement('label');label.innerHTML='<input type="checkbox" value="mozy"> MOZY by HK · uji kartu Anda';$('receipt-operators').append(label);
-  const tab=document.createElement('button');tab.dataset.filter='mozy';tab.innerHTML='<img src="/assets/brands/mozy.png" alt="MOZY by HK" width="76" height="28"> <span id="tab-mozy">0</span>';document.querySelector('.filter-tabs').append(tab);
- }}catch{ /* The existing operators remain available without the local worker. */ }
+let mozyQueue=null;
+function enableMozy(){
+ if(operators.mozy)return;
+ operators.mozy={name:'MOZY by HK',url:'https://hutamakarya.com',company:'Hutama Karya',road:''};
+ resultColumns.mozy=[['dateTime','Waktu transaksi'],['exit','Gerbang'],['fare','Tarif'],['receiptNo','No. Resi']];
+ const label=document.createElement('label');label.innerHTML='<input type="checkbox" value="mozy"> MOZY by HK';$('receipt-operators').append(label);
+ const tab=document.createElement('button');tab.dataset.filter='mozy';tab.innerHTML='<img src="/assets/brands/mozy.png" alt="MOZY by HK" width="76" height="28"> <span id="tab-mozy">0</span>';tab.onclick=()=>{selected.clear();filter='mozy';render();};document.querySelector('.filter-tabs').append(tab);
+ $('receipt-operators').dispatchEvent(new Event('change',{bubbles:true}));
 }
+const mozyAccess=document.createElement('details');mozyAccess.innerHTML='<summary>Akses pribadi MOZY</summary><label>Kode akses <input type="password" id="mozy-code" autocomplete="off" maxlength="64"></label><button type="button" id="mozy-connect" class="secondary">Hubungkan MOZY</button><p id="mozy-access-status" role="status"></p>';$('search-form').append(mozyAccess);
+$('mozy-connect').onclick=async()=>{const token=$('mozy-code').value.trim();$('mozy-code').value='';if(!/^[a-f0-9]{64}$/.test(token)){$('mozy-access-status').textContent='Kode akses tidak valid.';return;}try{const base='https://api.jejak-tol.web.id/api/mozy-pilot';const response=await fetch(base+'/access',{headers:{Authorization:`Bearer ${token}`},cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();const access=await response.json();mozyQueue?.clear();mozyQueue=createMozyQueue({base,token});enableMozy();$('mozy-access-status').textContent=`Terhubung: ${access.label}. Hasil disimpan di server maksimal 24 jam. Worker pribadi harus aktif.`;}catch{$('mozy-access-status').textContent='Akses MOZY gagal. Periksa kode atau koneksi.';}};
 const checkedValues=id=>[...document.querySelectorAll('#'+id+' input:checked:not([data-group-all])')].map(el=>el.value);
 const visible=()=>filterTransactions(rows.filter(r=>checkedValues('receipt-day').length===3||checkedValues('receipt-day').some(day=>receiptDayMatches(r.dateTime,day))),{operator:filter,text:$('result-search').value,card:$('result-card').value,month:$('result-month').value,min:$('result-min').value,max:$('result-max').value}).sort((a,b)=>$('sort').value==='asc'?a.dateTime.localeCompare(b.dateTime):b.dateTime.localeCompare(a.dateTime));
 for(const id of ['receipt-operators','receipt-day']){const group=$(id);const update=()=>{const boxes=[...group.querySelectorAll('input[type=checkbox]:not([data-group-all])')],count=boxes.filter(box=>box.checked).length;const all=group.querySelector('[data-group-all]');all.checked=count===boxes.length;all.indeterminate=count>0&&count<boxes.length;$(id+'-value').textContent=count===boxes.length?'Semua dipilih':count?`${count} dipilih`:'Belum dipilih';};group.querySelector('[data-group-all]').addEventListener('change',event=>{group.querySelectorAll('input:not([data-group-all])').forEach(box=>box.checked=event.target.checked);});group.addEventListener('change',update);update();}
@@ -117,7 +120,7 @@ $('search-form').onsubmit=async event=>{
    $('progress-detail').textContent=`${operatorName(job.operator)} · ${job.start} — ${job.end}${completed?' · Mengambil arsip berikutnya…':''}`;
    // Ten requests/minute leaves room under the server's 12/minute safety limit.
    if(completed)await abortableDelay(6100,active.signal);
-   const data=await searchWithRetry({...q,...job},{signal:active.signal,fetcher:job.operator==='mozy'?((url,options)=>fetch('/api/mozy-local/search',options)):fetch,onRetry:(attempt,wait)=>{trackEvent('toll_search_retry');$('progress-detail').textContent=`${operatorName(job.operator)} · Coba ulang ${attempt}/2 dalam ${Math.ceil(wait/1000)} detik…`;}});if(controller!==active)return;
+   const data=job.operator==='mozy'?await mozyQueue.search({...q,...job},{signal:active.signal,onStatus:message=>{$('progress-detail').textContent=message;}}):await searchWithRetry({...q,...job},{signal:active.signal,onRetry:(attempt,wait)=>{trackEvent('toll_search_retry');$('progress-detail').textContent=`${operatorName(job.operator)} · Coba ulang ${attempt}/2 dalam ${Math.ceil(wait/1000)} detik…`;}});if(controller!==active)return;
    const previousCount=rows.length;rows=mergeTransactions(rows,data.transactions);
    if(data.nextPage){if(rows.length===previousCount){for(const source of data.sources){source.status='partial';source.message='Operator mengulang halaman yang sama; buka situs resmi untuk memeriksa kelengkapan.';}}else{jobs.splice(completed+1,0,{...job,page:data.nextPage});$('progress-bar').max=jobs.length;}}
    for(const source of data.sources){
