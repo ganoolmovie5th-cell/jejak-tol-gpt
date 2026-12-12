@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {downloadMessage} from '../lib/download-dialog.mjs';
+test('download wording covers every format and distinguishes browser handoff from saving',()=>{for(const f of ['pdf','csv','xlsx']){assert.match(downloadMessage('loading',f).title,/Menyiapkan/);assert.match(downloadMessage('success',f).message,/browser/);assert.equal(downloadMessage('error',f).button,'Tutup');}assert.match(downloadMessage('loading','xlsx').title,/Excel/);});

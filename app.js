@@ -1,3 +1,4 @@
+import {setupDownloadDialog} from './lib/download-dialog.mjs';
 import {setupSearchDialog} from './lib/search-dialog.mjs';
 import {createMozyQueue} from './lib/mozy-queue.mjs';
 import {receiptDayMatches} from './lib/trip-calendar.mjs';
@@ -137,7 +138,7 @@ $('search-form').onsubmit=async event=>{
   }
  }catch(err){
   if(controller!==active)return;
-  if(err.name!=='AbortError'){$('progress-detail').textContent=err.message;toast(err.message);}
+  if(err.name!=='AbortError'){$('progress-detail').textContent=err.message;}
  }finally{
   if(controller===active){loading=false;$('search-button').disabled=false;$('stop-search').disabled=true;updateProgress();
    statuses=statuses.map(s=>s.status==='pending'?{...s,status:'partial',message:'Belum selesai diperiksa.'}:s);
@@ -166,22 +167,38 @@ const jlbLoading=document.createElement('dialog');jlbLoading.className='status-d
 let jlbRequest;
 function closeJlbLoading(){jlbRequest?.abort();jlbLoading.close();}
 jlbLoading.querySelector('button').onclick=closeJlbLoading;jlbLoading.addEventListener('cancel',event=>{event.preventDefault();closeJlbLoading();});
-async function originalJlb(list){
+async function originalJlb(list,{showStatus=true}={}){
  if(jlbRequest)throw Error('PDF JLB sedang disiapkan.');
- const active=new AbortController();jlbRequest=active;jlbLoading.dataset.state='loading';jlbLoading.querySelector('h2').textContent='Menyiapkan PDF JLB';$('jlb-loading-message').textContent='Mengambil struk asli dari JLB. Mohon tunggu sebentar.';$('jlb-loading-close').textContent='Batal';jlbLoading.showModal();jlbLoading.querySelector('h2').focus();
+ const active=new AbortController();jlbRequest=active;jlbLoading.dataset.state='loading';jlbLoading.querySelector('h2').textContent='Menyiapkan PDF JLB';$('jlb-loading-message').textContent='Mengambil struk asli dari JLB. Mohon tunggu sebentar.';$('jlb-loading-close').textContent='Batal';if(showStatus){jlbLoading.showModal();jlbLoading.querySelector('h2').focus();}
  try{
   if(new Set(list.map(r=>r.card)).size!==1)throw Error('Pilih satu kartu untuk mengambil PDF asli JLB.');
   const dates=list.map(r=>r.dateTime.slice(0,10)).sort();
   const response=await fetch('/api/jlb-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card:list[0].card,start:dates[0],end:dates.at(-1),ids:list.map(r=>r.receiptNo)}),signal:AbortSignal.any([active.signal,AbortSignal.timeout(60000)])});
   if(!response.ok){let message='JLB belum dapat mengirim PDF. Silakan coba lagi.';try{message=(await response.json()).error||message;}catch{}throw Error(message);}
   const blob=await response.blob();active.signal.throwIfAborted();jlbLoading.close();return blob;
- }catch(error){if(!active.signal.aborted){jlbLoading.dataset.state='error';jlbLoading.querySelector('h2').textContent='PDF JLB belum tersedia';$('jlb-loading-message').textContent=error.name==='TimeoutError'?'JLB belum merespons. Tutup popup dan coba kembali.':error.message||'Periksa koneksi Anda, lalu coba lagi.';$('jlb-loading-close').textContent='Tutup';}throw error;
+ }catch(error){if(showStatus&&!active.signal.aborted){jlbLoading.dataset.state='error';jlbLoading.querySelector('h2').textContent='PDF JLB belum tersedia';$('jlb-loading-message').textContent=error.name==='TimeoutError'?'JLB belum merespons. Tutup popup dan coba kembali.':error.message||'Periksa koneksi Anda, lalu coba lagi.';$('jlb-loading-close').textContent='Tutup';}throw error;
  }finally{jlbRequest=null;}
 }
 async function showPreview(list){if(list.some(r=>r.source==='jlb')){if(!list.every(r=>r.source==='jlb'))return showJlbNotice();try{const blob=await originalJlb(list);if(jlbPreviewUrl)URL.revokeObjectURL(jlbPreviewUrl);jlbPreviewUrl=URL.createObjectURL(blob);$('receipt-pages').innerHTML=`<iframe title="PDF asli JLB" src="${jlbPreviewUrl}" style="width:100%;height:75vh;border:0"></iframe>`;$('receipt-pages').style.zoom=1;$('preview-size').hidden=true;$('receipt-dialog').showModal();}catch(err){/* The JLB dialog displays request errors. */}return;}$('preview-size').hidden=false;previewRows=list;previewEnlarged=false;$('receipt-pages').innerHTML=receiptPages(list,query);$('receipt-dialog').showModal();fitReceipt();}
 $('preview').onclick=()=>showPreview(rows.filter(r=>selected.has(r.id)));$('close-dialog').onclick=()=>$('receipt-dialog').close();
 let timer;function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,6000);}
-async function download(list,format='pdf'){if(exporting)return;if(format==='pdf'&&list.some(r=>r.source==='jlb')&&!list.every(r=>r.source==='jlb'))return showJlbNotice();exporting=true;selection();if(!(format==='pdf'&&list.some(r=>r.source==='jlb')))toast(`Menyiapkan ${format==='xlsx'?'Excel':format.toUpperCase()}…`);try{if(format==='pdf'){if(list.some(r=>r.source==='jlb')){if(!list.every(r=>r.source==='jlb'))throw Error('Unduh JLB terpisah untuk mempertahankan PDF asli operator.');const url=URL.createObjectURL(await originalJlb(list)),link=document.createElement('a');link.href=url;link.download='JLB-struk.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}else await savePDF(list,{...query});trackEvent('toll_pdf_download');}else {saveSpreadsheet(list,format);trackEvent(format==='csv'?'toll_csv_download':'toll_excel_download');}toast('File siap. Periksa unduhan browser Anda.');}catch(err){trackEvent('toll_download_failed');if(!(format==='pdf'&&list.some(r=>r.source==='jlb')))toast(err.message||'File gagal dibuat. Coba lagi.');}finally{exporting=false;selection();}}
+const downloadDialog=setupDownloadDialog();
+async function download(list,format='pdf'){
+ if(exporting)return;
+ if(format==='pdf'&&list.some(r=>r.source==='jlb')&&!list.every(r=>r.source==='jlb'))return showJlbNotice();
+ exporting=true;selection();const context={format,count:list.length};downloadDialog.set('loading',context);
+ try{
+  // Let the browser paint the loading dialog before synchronous spreadsheet work.
+  await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  if(format==='pdf'){
+   if(list.some(r=>r.source==='jlb')){const url=URL.createObjectURL(await originalJlb(list,{showStatus:false})),link=document.createElement('a');try{link.href=url;link.download='JLB-struk.pdf';link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),60000);}}
+   else await savePDF(list,{...query});
+   trackEvent('toll_pdf_download');
+  }else{saveSpreadsheet(list,format);trackEvent(format==='csv'?'toll_csv_download':'toll_excel_download');}
+  downloadDialog.set('success',context);
+ }catch(err){trackEvent('toll_download_failed');downloadDialog.set('error',{...context,error:err.name==='TimeoutError'?'Operator belum merespons. Silakan coba beberapa saat lagi.':err.message});}
+ finally{exporting=false;selection();}
+}
 $('export-format').onchange=()=>{$('download').setAttribute('aria-label','Unduh '+({pdf:'PDF',csv:'CSV',xlsx:'Excel'}[$('export-format').value]));};
 $('download').onclick=()=>download(rows.filter(r=>selected.has(r.id)),$('export-format').value);
 
