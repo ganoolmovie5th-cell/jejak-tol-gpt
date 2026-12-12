@@ -1,3 +1,4 @@
+import {setupSearchDialog} from './lib/search-dialog.mjs';
 import {createMozyQueue} from './lib/mozy-queue.mjs';
 import {receiptDayMatches} from './lib/trip-calendar.mjs';
 import {setupTripPlanner} from './lib/trip-planner.mjs';
@@ -101,6 +102,7 @@ document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{selected.cl
 $('sort').onchange=render;
 for(const mode of ['table','card']){$(mode+'-view').classList.toggle('selected',view===mode);$(mode+'-view').setAttribute('aria-pressed',String(view===mode));}
 for(const mode of ['table','card'])$(mode+'-view').onclick=()=>{view=mode;for(const m of ['table','card']){$(m+'-view').classList.toggle('selected',m===mode);$(m+'-view').setAttribute('aria-pressed',String(m===mode));}render();};
+const searchDialog=setupSearchDialog();
 $('search-form').onsubmit=async event=>{
  event.preventDefault();$('form-error').hidden=true;
  const q={card:$('card').value.replace(/\D/g,''),start:$('start').value,end:$('end').value};
@@ -112,8 +114,8 @@ $('search-form').onsubmit=async event=>{
  statuses=ops.map(op=>({source:op,name:operatorName(op),status:'pending'}));
  $('results').hidden=false;$('query-summary').textContent=`Kartu •••• ${q.card.slice(-4)} · ${q.start} — ${q.end}`;$('retention-note').hidden=!ops.includes('astra')||(Date.parse(today())-Date.parse(q.start))/86400000<=30;$('search-button').disabled=true;render();$('results').scrollIntoView({behavior:'smooth',block:'start'});
  const jobs=periods.flatMap(period=>ops.map(operator=>({...period,operator})));let completed=0;const sourceTotals=new Map();
- $('search-progress').hidden=false;$('progress-bar').max=jobs.length;$('progress-bar').value=0;$('stop-search').disabled=false;
- const updateProgress=()=>{$('progress-label').textContent=`${completed} dari ${jobs.length} tahap selesai`;$('progress-bar').value=completed;};updateProgress();
+ $('search-progress').hidden=false;$('progress-bar').max=jobs.length;$('progress-bar').value=0;$('stop-search').disabled=false;searchDialog.start();
+ const updateProgress=()=>{searchDialog.update(completed,jobs.length);$('progress-bar').value=completed;};updateProgress();
  try{
   for(const job of jobs){
    if(active.signal.aborted)break;
@@ -144,23 +146,27 @@ $('search-form').onsubmit=async event=>{
    else trackEvent(rows.length?'toll_search_partial':'toll_search_failed');
    if(completed===jobs.length)$('progress-detail').textContent='Pencarian selesai. Hasil mencakup arsip yang dikembalikan operator; periksa status sumber untuk periode yang gagal.';
    else {$('progress-label').textContent=`Pencarian belum lengkap · ${completed}/${jobs.length} tahap`;$('progress-detail').textContent=active.signal.aborted?'Pencarian dihentikan. Hasil yang sudah ditemukan tetap tersedia.':$('progress-detail').textContent;}
+   searchDialog.finish({cancelled:active.signal.aborted,incomplete:completed<jobs.length,partial:statuses.some(s=>s.status!=='success'),count:rows.length});
    render();
   }
  }
 
 };
 $('stop-search').onclick=()=>controller?.abort();
-$('clear-results').onclick=()=>{controller?.abort();controller=null;rows=[];statuses=[];query=null;selected.clear();previewRows=[];$('receipt-pages').replaceChildren();$('receipt-dialog').close();$('results').hidden=true;$('search-progress').hidden=true;$('search-button').disabled=false;loading=false;};
+$('clear-results').onclick=()=>{searchDialog.clear();controller?.abort();controller=null;rows=[];statuses=[];query=null;selected.clear();previewRows=[];$('receipt-pages').replaceChildren();$('receipt-dialog').close();$('results').hidden=true;$('search-progress').hidden=true;$('search-button').disabled=false;loading=false;};
 let previewEnlarged=false;
 function fitReceipt(){if($('receipt-pages').querySelector('iframe'))return;const scroll=$('receipt-pages').parentElement;const width=scroll.clientWidth-parseFloat(getComputedStyle(scroll).paddingLeft)-parseFloat(getComputedStyle(scroll).paddingRight);$('receipt-pages').style.zoom=previewEnlarged?1.5:Math.min(1,width/794);$('preview-size').textContent=previewEnlarged?'Pas layar':'Perbesar';$('preview-size').setAttribute('aria-pressed',String(previewEnlarged));}
 new ResizeObserver(()=>{if($('receipt-dialog').open)fitReceipt();}).observe($('receipt-dialog'));
 $('preview-size').onclick=()=>{previewEnlarged=!previewEnlarged;fitReceipt();};
+const jlbNotice=document.createElement('dialog');jlbNotice.className='status-dialog';jlbNotice.id='jlb-notice-dialog';jlbNotice.setAttribute('aria-labelledby','jlb-notice-title');jlbNotice.innerHTML='<span class="kicker">PDF ASLI OPERATOR</span><h2 id="jlb-notice-title">Pisahkan struk JLB</h2><p>PDF asli JLB tidak dapat digabung dengan struk operator lain. Pilih hanya struk JLB untuk pratinjau atau unduh PDF. Struk lainnya tetap ada di hasil pencarian.</p><div class="status-dialog-actions"><button type="button" class="secondary" id="jlb-notice-close">Kembali</button><button type="button" class="primary" id="jlb-select-only">Pilih hanya JLB</button></div>';document.body.append(jlbNotice);
+jlbNotice.querySelector('#jlb-notice-close').onclick=()=>jlbNotice.close();jlbNotice.querySelector('#jlb-select-only').onclick=()=>{for(const r of rows)if(r.source!=='jlb')selected.delete(r.id);jlbNotice.close();render();};
+function showJlbNotice(){if(!jlbNotice.open)jlbNotice.showModal();}
 let jlbPreviewUrl;
 async function originalJlb(list){if(new Set(list.map(r=>r.card)).size!==1)throw Error("Pilih satu kartu untuk PDF asli JLB.");const dates=list.map(r=>r.dateTime.slice(0,10)).sort();const response=await fetch("/api/jlb-pdf",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({card:list[0].card,start:dates[0],end:dates.at(-1),ids:list.map(r=>r.receiptNo)})});if(!response.ok)throw Error((await response.json()).error);return response.blob();}
-async function showPreview(list){if(list.some(r=>r.source==='jlb')){if(!list.every(r=>r.source==='jlb'))return toast('Pilih JLB terpisah untuk membuka PDF asli operator.');toast('Mengambil PDF asli JLB…');try{const blob=await originalJlb(list);if(jlbPreviewUrl)URL.revokeObjectURL(jlbPreviewUrl);jlbPreviewUrl=URL.createObjectURL(blob);$('receipt-pages').innerHTML=`<iframe title="PDF asli JLB" src="${jlbPreviewUrl}" style="width:100%;height:75vh;border:0"></iframe>`;$('receipt-pages').style.zoom=1;$('preview-size').hidden=true;$('receipt-dialog').showModal();}catch(err){toast(err.message);}return;}$('preview-size').hidden=false;previewRows=list;previewEnlarged=false;$('receipt-pages').innerHTML=receiptPages(list,query);$('receipt-dialog').showModal();fitReceipt();}
+async function showPreview(list){if(list.some(r=>r.source==='jlb')){if(!list.every(r=>r.source==='jlb'))return showJlbNotice();toast('Mengambil PDF asli JLB…');try{const blob=await originalJlb(list);if(jlbPreviewUrl)URL.revokeObjectURL(jlbPreviewUrl);jlbPreviewUrl=URL.createObjectURL(blob);$('receipt-pages').innerHTML=`<iframe title="PDF asli JLB" src="${jlbPreviewUrl}" style="width:100%;height:75vh;border:0"></iframe>`;$('receipt-pages').style.zoom=1;$('preview-size').hidden=true;$('receipt-dialog').showModal();}catch(err){toast(err.message);}return;}$('preview-size').hidden=false;previewRows=list;previewEnlarged=false;$('receipt-pages').innerHTML=receiptPages(list,query);$('receipt-dialog').showModal();fitReceipt();}
 $('preview').onclick=()=>showPreview(rows.filter(r=>selected.has(r.id)));$('close-dialog').onclick=()=>$('receipt-dialog').close();
 let timer;function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,6000);}
-async function download(list,format='pdf'){if(exporting)return;exporting=true;selection();toast(`Menyiapkan ${format==='xlsx'?'Excel':format.toUpperCase()}…`);try{if(format==='pdf'){if(list.some(r=>r.source==='jlb')){if(!list.every(r=>r.source==='jlb'))throw Error('Unduh JLB terpisah untuk mempertahankan PDF asli operator.');const url=URL.createObjectURL(await originalJlb(list)),link=document.createElement('a');link.href=url;link.download='JLB-struk.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}else await savePDF(list,{...query});trackEvent('toll_pdf_download');}else {saveSpreadsheet(list,format);trackEvent(format==='csv'?'toll_csv_download':'toll_excel_download');}toast('File siap. Periksa unduhan browser Anda.');}catch(err){trackEvent('toll_download_failed');toast(err.message||'File gagal dibuat. Coba lagi.');}finally{exporting=false;selection();}}
+async function download(list,format='pdf'){if(exporting)return;if(format==='pdf'&&list.some(r=>r.source==='jlb')&&!list.every(r=>r.source==='jlb'))return showJlbNotice();exporting=true;selection();toast(`Menyiapkan ${format==='xlsx'?'Excel':format.toUpperCase()}…`);try{if(format==='pdf'){if(list.some(r=>r.source==='jlb')){if(!list.every(r=>r.source==='jlb'))throw Error('Unduh JLB terpisah untuk mempertahankan PDF asli operator.');const url=URL.createObjectURL(await originalJlb(list)),link=document.createElement('a');link.href=url;link.download='JLB-struk.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}else await savePDF(list,{...query});trackEvent('toll_pdf_download');}else {saveSpreadsheet(list,format);trackEvent(format==='csv'?'toll_csv_download':'toll_excel_download');}toast('File siap. Periksa unduhan browser Anda.');}catch(err){trackEvent('toll_download_failed');toast(err.message||'File gagal dibuat. Coba lagi.');}finally{exporting=false;selection();}}
 $('export-format').onchange=()=>{$('download').setAttribute('aria-label','Unduh '+({pdf:'PDF',csv:'CSV',xlsx:'Excel'}[$('export-format').value]));};
 $('download').onclick=()=>download(rows.filter(r=>selected.has(r.id)),$('export-format').value);
 

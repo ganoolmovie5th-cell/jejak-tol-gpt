@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {searchProgress} from '../lib/search-dialog.mjs';
+test('progress measures completed stages including newly discovered pages',()=>{assert.equal(searchProgress(0,1).percent,0);assert.equal(searchProgress(1,4).percent,25);assert.equal(searchProgress(2,3).percent,66);assert.equal(searchProgress(3,3).percent,100);assert.equal(searchProgress(0,0).percent,0);assert.equal(searchProgress(1,5).percent,20);});
