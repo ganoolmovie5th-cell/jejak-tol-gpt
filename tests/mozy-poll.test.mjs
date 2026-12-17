@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {waitForMozyPoll} from '../lib/mozy-poll.mjs';
+test('visible tab and restored connection wake polling without waiting for timer',async()=>{
+ for(const event of ['visibilitychange','online']){const doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';const p=waitForMozyPoll(60000,undefined,doc,win);(event==='online'?win:doc).dispatchEvent(new Event(event));await p;}
+});
+test('poll wait aborts and removes event listeners',async()=>{const doc=new EventTarget(),win=new EventTarget(),controller=new AbortController();let count=0;for(const target of [doc,win]){const add=target.addEventListener.bind(target),remove=target.removeEventListener.bind(target);target.addEventListener=(...args)=>{count++;add(...args);};target.removeEventListener=(...args)=>{count--;remove(...args);};}const p=waitForMozyPoll(60000,controller.signal,doc,win);controller.abort();await assert.rejects(p,{name:'AbortError'});assert.equal(count,0);});
