@@ -37,7 +37,7 @@ for(const id of ['start','end'])$(id).addEventListener('input',syncDates);
 $('end').onchange=syncDates;
 $('start').onchange=()=>{$('archive-hint').hidden=$('start').value!==ARCHIVE_START;syncDates();};
 $('card').oninput=()=>{$('card').value=$('card').value.replace(/\D/g,'').slice(0,16).replace(/(.{4})(?=.)/g,'$1 ');updateCardBrand();};
-$('card').addEventListener('change',updateCardBrand);
+$('card').addEventListener('change',()=>updateCardBrand());
 window.addEventListener('pageshow',()=>{updateCardBrand();syncDates();});
 let favoriteCards=[];
 function renderFavorites(){
