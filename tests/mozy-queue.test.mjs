@@ -24,6 +24,23 @@ test('different authorized card with identical dates creates its own request',as
  assert.deepEqual(posts,[{start:'s',end:'e',consent:true,cardRef:'second-card'}]);assert.deepEqual(result.transactions,[]);
 });
 test('missing verified card identity cannot create or reuse a job',async()=>{
- let requests=0;const queue=createMozyQueue({base:'https://api.example',token:'private',fetcher:async()=>{requests++;return Response.json({ok:true});}});
+ let requests=0;const queue=createMozyQueue({base:'https://api.example',token:'private',fetcher:async()=>{requests++;return Response.json({ok:true,cardRef:null});}});
  await assert.rejects(queue.search({card:'test',start:'s',end:'e'}),/diverifikasi/);assert.equal(requests,1);
+});
+
+test('legacy single-card production verification resumes its existing job',async()=>{
+ let posts=0;const queue=createMozyQueue({base:'https://api.example',token:'private',fetcher:async(url,o)=>{
+  if(url.endsWith('/verify-card'))return Response.json({ok:true});
+  if(o.method==='POST'){posts++;throw Error('Must resume');}
+  return Response.json(url.endsWith('/jobs')?{job:{id:'old'}}:{id:'old',status:'completed',start:'s',end:'e',receipts:[]});
+ }});const result=await queue.search({card:'owned',start:'s',end:'e'});assert.equal(posts,0);assert.deepEqual(result.transactions,[]);
+});
+test('legacy create request excludes unsupported cardRef and respects denied verification',async()=>{
+ let body;const queue=createMozyQueue({base:'https://api.example',token:'private',fetcher:async(url,o)=>{
+  if(url.endsWith('/verify-card'))return Response.json({ok:true});
+  if(o.method==='POST'){body=JSON.parse(o.body);return Response.json({id:'new',status:'completed',receipts:[]});}
+  return Response.json({job:null});
+ }});await queue.search({card:'owned',start:'s',end:'e'});assert.deepEqual(body,{start:'s',end:'e',consent:true});
+ const denied=createMozyQueue({base:'https://api.example',token:'private',fetcher:async()=>Response.json({ok:false})});
+ await assert.rejects(denied.search({card:'other',start:'s',end:'e'}),/diverifikasi/);
 });
