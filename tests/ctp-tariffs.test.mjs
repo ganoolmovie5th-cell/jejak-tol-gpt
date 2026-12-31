@@ -61,3 +61,13 @@ test('recognized onward JORR uses crossed Marunda boundary and one JORR payment'
  assert.equal(priceTollSection(['Cibitung Cilincing','Jalan Tol Lingkar Luar'],rows,points,section)[0].fare,null);
  assert.equal(priceTollSection(names,rows.filter(r=>r.road!=='Cibitung-Cilincing'),points,section)[0].fare,null);
 });
+const streamed=fs.readFileSync(new URL('./fixtures/ctp-streamed-2026-12-30.html',import.meta.url),'utf8');
+test('current CTP streamed table resolves fragments and uses uncrossed prices',()=>{
+ const rows=parseCtpTariffs(streamed);assert.equal(rows.length,28);
+ assert.deepEqual(rows.find(r=>r.origin==='Cibitung 1'&&r.destination==='Tarumajaya').fares,[55000,67500,73500]);
+ assert.deepEqual(rows.find(r=>r.origin==='Cibitung 1'&&r.destination==='Marunda').fares,[69500,79000,80000]);
+});
+test('incomplete CTP stream and ambiguous active price fail closed',()=>{
+ assert.throws(()=>parseCtpTariffs(streamed.replace('id="S:2"','id="missing"')),/Fragmen/);
+ assert.throws(()=>parseCtpTariffs(html.replace('6.500','6.500Rp7.000')),/Golongan/);
+});
